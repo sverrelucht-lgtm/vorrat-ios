@@ -55,6 +55,15 @@ final class PantryStore: ObservableObject {
         persist()
     }
 
+    func takeOne(_ item: PantryItem) {
+        guard let current = items.first(where: { $0.id == item.id }) else { return }
+        if current.quantity <= 1 {
+            remove(current)
+        } else {
+            changeQuantity(for: current, by: -1)
+        }
+    }
+
     func remove(_ item: PantryItem) {
         items.removeAll { $0.id == item.id }
         persist()
