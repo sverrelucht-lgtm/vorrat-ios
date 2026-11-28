@@ -4,6 +4,8 @@ Native SwiftUI-App für iOS 17 und neuer. Sie enthält einen AVFoundation-Barcod
 
 Der **Speisekammer-Displaymodus** öffnet einen großflächigen Scanner und hält das Display an, solange die App im Vordergrund geöffnet ist. Nach einem bekannten Barcode kann ein Stück hinzugefügt oder entnommen werden; beim letzten Stück wird das Produkt aus dem Vorrat entfernt. Neue oder unbekannte Produkte lassen sich dort ebenfalls eintragen. Zum Beenden oben rechts auf **×** tippen.
 
+Manuell korrigierte Produktnamen und Kategorien werden als Barcode-Zuordnung gemerkt. Pro Produkt kannst du einen Mindestbestand und optional die automatische Aufnahme in die Home-Assistant-Einkaufsliste aktivieren. Haltbarkeitsdaten werden mit dem Vorrat-Server geteilt; das iPhone kann am Vortag eine lokale Mitteilung anzeigen. Geöffnete Apps mit derselben Server-Adresse gleichen Änderungen alle 30 Sekunden ab.
+
 ## Mit Xcode starten
 
 1. `Vorrat.xcodeproj` öffnen.
