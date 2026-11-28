@@ -46,10 +46,21 @@ struct ContentView: View {
                 Button("Barcode eintippen") { entryBarcode = BarcodeEntry(code: "") }
                 Button("Schließen", role: .cancel) { }
             } message: { Text(notice ?? "") }
-            .task { await cloud.syncOnLaunch(pantry: pantry) }
+            .task {
+                await cloud.syncOnLaunch(pantry: pantry)
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(30))
+                    guard !Task.isCancelled else { break }
+                    await cloud.syncOnLaunch(pantry: pantry)
+                }
+            }
             .onChange(of: pantry.items) { _, updatedItems in
                 guard cloud.isConnected else { return }
                 Task { try? await cloud.upload(updatedItems) }
+            }
+            .onChange(of: pantry.productMappings) { _, mappings in
+                guard cloud.isConnected else { return }
+                Task { try? await cloud.uploadMappings(mappings) }
             }
         }
         .tint(PantryPalette.green)
@@ -264,7 +275,10 @@ private struct PantryItemRow: View {
                 .frame(width: 40, height: 40).background(PantryPalette.paper, in: RoundedRectangle(cornerRadius: 7))
             VStack(alignment: .leading, spacing: 4) {
                 Text(item.name).font(.system(size: 12, weight: .semibold)).lineLimit(1).foregroundStyle(PantryPalette.ink)
-                Text(item.category + (item.barcode.isEmpty ? "" : " · " + item.barcode))
+                Text(item.category
+                     + (item.barcode.isEmpty ? "" : " · " + item.barcode)
+                     + (item.minimumQuantity > 0 ? " · Minimum \(item.minimumQuantity)" : "")
+                     + (item.expiresAt.map { " · MHD " + $0.formatted(date: .numeric, time: .omitted) } ?? ""))
                     .font(.system(size: 9)).lineLimit(1).foregroundStyle(PantryPalette.muted)
             }
             Spacer(minLength: 4)
@@ -297,6 +311,11 @@ private struct ProductEntrySheet: View {
     @State private var isLoading = false
     @State private var message: String?
     @State private var brand = ""
+    @State private var tracksMinimum = false
+    @State private var minimumQuantity = 1
+    @State private var autoAddToShoppingList = false
+    @State private var hasExpiryDate = false
+    @State private var expiresAt = Calendar.current.startOfDay(for: Date())
 
     var body: some View {
         NavigationStack {
@@ -321,6 +340,15 @@ private struct ProductEntrySheet: View {
                         ForEach(categories, id: \.self) { Text($0).tag($0) }
                     }
                     Stepper("Menge: \(quantity)", value: $quantity, in: 1...99)
+                    Toggle("Mindestbestand überwachen", isOn: $tracksMinimum)
+                    if tracksMinimum {
+                        Stepper("Mindestbestand: \(minimumQuantity)", value: $minimumQuantity, in: 1...99)
+                        Toggle("Bei Unterschreitung auf HA-Einkaufsliste setzen", isOn: $autoAddToShoppingList)
+                    }
+                    Toggle("Haltbarkeitsdatum eintragen", isOn: $hasExpiryDate)
+                    if hasExpiryDate {
+                        DatePicker("Mindestens haltbar bis", selection: $expiresAt, in: Calendar.current.startOfDay(for: .now)..., displayedComponents: .date)
+                    }
                 }
 
                 Section {
@@ -355,7 +383,20 @@ private struct ProductEntrySheet: View {
 
     private func lookup() async {
         guard !barcode.isEmpty else { message = "Trage den Namen ein, um das Produkt zu speichern."; return }
-        if let existing = pantry.item(for: barcode) { name = existing.name; category = existing.category }
+        if let existing = pantry.item(for: barcode) {
+            name = existing.name
+            category = existing.category
+            tracksMinimum = existing.minimumQuantity > 0
+            minimumQuantity = max(existing.minimumQuantity, 1)
+            autoAddToShoppingList = existing.autoAddToShoppingList
+            if let date = existing.expiresAt { hasExpiryDate = true; expiresAt = date }
+        }
+        if let mapping = pantry.mapping(for: barcode) {
+            name = mapping.name
+            category = mapping.category
+            message = "Deine gespeicherte Barcode-Zuordnung wurde verwendet."
+            return
+        }
         isLoading = true
         defer { isLoading = false }
         do {
@@ -372,7 +413,8 @@ private struct ProductEntrySheet: View {
     private func save() {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        pantry.add(name: trimmed, barcode: barcode, category: category, quantity: quantity)
+        pantry.add(name: trimmed, barcode: barcode, category: category, quantity: quantity, minimumQuantity: tracksMinimum ? minimumQuantity : 0, autoAddToShoppingList: tracksMinimum && autoAddToShoppingList, expiresAt: hasExpiryDate ? expiresAt : nil)
+        pantry.rememberMapping(barcode: barcode, name: trimmed, category: category)
         dismiss()
     }
 }
