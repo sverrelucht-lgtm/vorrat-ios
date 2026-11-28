@@ -2,6 +2,8 @@
 
 Native SwiftUI-App für iOS 17 und neuer. Sie enthält einen AVFoundation-Barcode-Scanner, Produktsuche über Open Food Facts, lokale Vorratsspeicherung und optionalen HTTPS-Abgleich mit dem eigenen Vorrat-Server.
 
+Der **Speisekammer-Displaymodus** öffnet einen großflächigen Scanner und hält das Display an, solange die App im Vordergrund geöffnet ist. Nach einem bekannten Barcode kann ein Stück hinzugefügt oder entnommen werden; beim letzten Stück wird das Produkt aus dem Vorrat entfernt. Neue oder unbekannte Produkte lassen sich dort ebenfalls eintragen. Zum Beenden oben rechts auf **×** tippen.
+
 ## Mit Xcode starten
 
 1. `Vorrat.xcodeproj` öffnen.
