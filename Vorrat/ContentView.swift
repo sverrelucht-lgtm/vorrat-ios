@@ -15,6 +15,7 @@ struct ContentView: View {
     @State private var scannerPresented = false
     @State private var cloudSettingsPresented = false
     @State private var entryBarcode: BarcodeEntry?
+    @State private var editingItem: PantryItem?
     @State private var notice: String?
     @State private var showClearConfirmation = false
     @State private var displayModePresented = false
@@ -36,6 +37,7 @@ struct ContentView: View {
             .safeAreaInset(edge: .top, spacing: 0) { topBar }
             .sheet(isPresented: $scannerPresented) { scannerSheet }
             .sheet(item: $entryBarcode) { entry in ProductEntrySheet(barcode: entry.code, alreadyInPantry: pantry.item(for: entry.code)) }
+            .sheet(item: $editingItem) { item in ProductEntrySheet(barcode: item.barcode, alreadyInPantry: item, editingItem: item) }
             .sheet(isPresented: $cloudSettingsPresented) { PantryCloudSettingsSheet(cloud: cloud) }
             .fullScreenCover(isPresented: $displayModePresented) { PantryDisplayMode() }
             .alert("Speisekammer leeren?", isPresented: $showClearConfirmation) {
@@ -143,7 +145,7 @@ struct ContentView: View {
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(PantryPalette.green.opacity(0.19), style: StrokeStyle(lineWidth: 1, dash: [4])))
             } else {
                 VStack(spacing: 8) {
-                    ForEach(pantry.items) { item in PantryItemRow(item: item) }
+                    ForEach(pantry.items) { item in PantryItemRow(item: item) { editingItem = item } }
                 }
                 Button("Speisekammer leeren", role: .destructive) { showClearConfirmation = true }
                     .font(.system(size: 11, weight: .medium)).padding(.top, 3)
@@ -268,6 +270,7 @@ private struct PantryDisplayMode: View {
 private struct PantryItemRow: View {
     @EnvironmentObject private var pantry: PantryStore
     let item: PantryItem
+    var onEdit: () -> Void
 
     var body: some View {
         HStack(spacing: 12) {
@@ -275,11 +278,14 @@ private struct PantryItemRow: View {
                 .frame(width: 40, height: 40).background(PantryPalette.paper, in: RoundedRectangle(cornerRadius: 7))
             VStack(alignment: .leading, spacing: 4) {
                 Text(item.name).font(.system(size: 12, weight: .semibold)).lineLimit(1).foregroundStyle(PantryPalette.ink)
-                Text(item.category
+                Text(item.location + " · " + item.category
                      + (item.barcode.isEmpty ? "" : " · " + item.barcode)
                      + (item.minimumQuantity > 0 ? " · Minimum \(item.minimumQuantity)" : "")
+                     + (item.packageAmount > 0 ? " · \(item.packageAmount.formatted()) \(item.packageUnit)/Packung" : "")
                      + (item.expiresAt.map { " · MHD " + $0.formatted(date: .numeric, time: .omitted) } ?? ""))
                     .font(.system(size: 9)).lineLimit(1).foregroundStyle(PantryPalette.muted)
+                Text("Geändert: " + item.updatedAt.formatted(date: .numeric, time: .shortened))
+                    .font(.system(size: 8)).foregroundStyle(PantryPalette.muted.opacity(0.8))
             }
             Spacer(minLength: 4)
             Button { pantry.changeQuantity(for: item, by: -1) } label: { Image(systemName: "minus").font(.system(size: 9, weight: .bold)) }
@@ -287,6 +293,8 @@ private struct PantryItemRow: View {
             Text("\(item.quantity)").font(.system(size: 11, weight: .semibold).monospacedDigit()).frame(minWidth: 16)
             Button { pantry.changeQuantity(for: item, by: 1) } label: { Image(systemName: "plus").font(.system(size: 9, weight: .bold)) }
                 .accessibilityLabel("Menge erhöhen")
+            Button(action: onEdit) { Image(systemName: "pencil").font(.system(size: 11)) }
+                .accessibilityLabel("\(item.name) bearbeiten")
             Button(role: .destructive) { pantry.remove(item) } label: { Image(systemName: "trash").font(.system(size: 12)) }
                 .accessibilityLabel("\(item.name) entfernen")
                 .padding(.leading, 4)
@@ -303,6 +311,7 @@ private struct ProductEntrySheet: View {
     @Environment(\.dismiss) private var dismiss
     let barcode: String
     let alreadyInPantry: PantryItem?
+    var editingItem: PantryItem? = nil
     var displayMode = false
     private let categories = ["Sonstiges", "Obst & Gemüse", "Getreide & Pasta", "Konserven", "Milchprodukte", "Getränke", "Snacks", "Backen", "Gewürze"]
     @State private var name = ""
@@ -314,8 +323,15 @@ private struct ProductEntrySheet: View {
     @State private var tracksMinimum = false
     @State private var minimumQuantity = 1
     @State private var autoAddToShoppingList = false
+    @State private var restockFromShoppingList = true
+    @State private var restockQuantity = 1
     @State private var hasExpiryDate = false
     @State private var expiresAt = Calendar.current.startOfDay(for: Date())
+    @State private var packageAmount = 0.0
+    @State private var packageUnit = "g"
+    @State private var location = "Speisekammer"
+    private let units = ["g", "kg", "ml", "l", "Stück"]
+    private let locations = ["Speisekammer", "Kühlschrank", "Gefrierfach", "Sonstiges"]
 
     var body: some View {
         NavigationStack {
@@ -339,11 +355,26 @@ private struct ProductEntrySheet: View {
                     Picker("Kategorie", selection: $category) {
                         ForEach(categories, id: \.self) { Text($0).tag($0) }
                     }
+                    Picker("Lagerort", selection: $location) {
+                        ForEach(locations, id: \.self) { Text($0).tag($0) }
+                    }
+                    HStack {
+                        TextField("Inhalt pro Packung", value: $packageAmount, format: .number)
+                            .keyboardType(.decimalPad)
+                        Picker("Einheit", selection: $packageUnit) {
+                            ForEach(units, id: \.self) { Text($0).tag($0) }
+                        }
+                        .labelsHidden()
+                    }
                     Stepper("Menge: \(quantity)", value: $quantity, in: 1...99)
                     Toggle("Mindestbestand überwachen", isOn: $tracksMinimum)
                     if tracksMinimum {
                         Stepper("Mindestbestand: \(minimumQuantity)", value: $minimumQuantity, in: 1...99)
                         Toggle("Bei Unterschreitung auf HA-Einkaufsliste setzen", isOn: $autoAddToShoppingList)
+                    }
+                    Toggle("Beim Abhaken Bestand auffüllen", isOn: $restockFromShoppingList)
+                    if restockFromShoppingList {
+                        Stepper("Packungen nach Einkauf: \(restockQuantity)", value: $restockQuantity, in: 1...99)
                     }
                     Toggle("Haltbarkeitsdatum eintragen", isOn: $hasExpiryDate)
                     if hasExpiryDate {
@@ -365,13 +396,13 @@ private struct ProductEntrySheet: View {
                         .disabled(isLoading)
                     } else {
                         Button { save() } label: {
-                            HStack { Spacer(); Text("Zur Speisekammer hinzufügen").fontWeight(.semibold); Spacer() }
+                            HStack { Spacer(); Text(editingItem == nil ? "Zur Speisekammer hinzufügen" : "Änderungen speichern").fontWeight(.semibold); Spacer() }
                         }
                         .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
             }
-            .navigationTitle(displayMode ? "Vorrat aktualisieren" : "Produkt hinzufügen")
+            .navigationTitle(editingItem != nil ? "Produkt bearbeiten" : (displayMode ? "Vorrat aktualisieren" : "Produkt hinzufügen"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Fertig") { dismiss() } } }
             .overlay { if isLoading { ProgressView("Produkt wird gesucht …").padding(20).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12)) } }
@@ -382,13 +413,18 @@ private struct ProductEntrySheet: View {
     }
 
     private func lookup() async {
-        guard !barcode.isEmpty else { message = "Trage den Namen ein, um das Produkt zu speichern."; return }
-        if let existing = pantry.item(for: barcode) {
+        if let existing = editingItem ?? pantry.item(for: barcode) {
             name = existing.name
+            quantity = existing.quantity
             category = existing.category
+            location = existing.location
+            packageAmount = existing.packageAmount
+            packageUnit = existing.packageUnit
             tracksMinimum = existing.minimumQuantity > 0
             minimumQuantity = max(existing.minimumQuantity, 1)
             autoAddToShoppingList = existing.autoAddToShoppingList
+            restockFromShoppingList = existing.restockFromShoppingList
+            restockQuantity = existing.restockQuantity
             if let date = existing.expiresAt { hasExpiryDate = true; expiresAt = date }
         }
         if let mapping = pantry.mapping(for: barcode) {
@@ -397,6 +433,7 @@ private struct ProductEntrySheet: View {
             message = "Deine gespeicherte Barcode-Zuordnung wurde verwendet."
             return
         }
+        guard !barcode.isEmpty else { message = editingItem == nil ? "Trage den Namen ein, um das Produkt zu speichern." : "Bearbeite die Angaben zu diesem Produkt."; return }
         isLoading = true
         defer { isLoading = false }
         do {
@@ -413,7 +450,11 @@ private struct ProductEntrySheet: View {
     private func save() {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        pantry.add(name: trimmed, barcode: barcode, category: category, quantity: quantity, minimumQuantity: tracksMinimum ? minimumQuantity : 0, autoAddToShoppingList: tracksMinimum && autoAddToShoppingList, expiresAt: hasExpiryDate ? expiresAt : nil)
+        if let editingItem {
+            pantry.update(editingItem, name: trimmed, category: category, quantity: quantity, minimumQuantity: tracksMinimum ? minimumQuantity : 0, autoAddToShoppingList: tracksMinimum && autoAddToShoppingList, restockFromShoppingList: restockFromShoppingList, restockQuantity: restockQuantity, expiresAt: hasExpiryDate ? expiresAt : nil, packageAmount: packageAmount, packageUnit: packageUnit, location: location)
+        } else {
+            pantry.add(name: trimmed, barcode: barcode, category: category, quantity: quantity, minimumQuantity: tracksMinimum ? minimumQuantity : 0, autoAddToShoppingList: tracksMinimum && autoAddToShoppingList, restockFromShoppingList: restockFromShoppingList, restockQuantity: restockQuantity, expiresAt: hasExpiryDate ? expiresAt : nil, packageAmount: packageAmount, packageUnit: packageUnit, location: location)
+        }
         pantry.rememberMapping(barcode: barcode, name: trimmed, category: category)
         dismiss()
     }
