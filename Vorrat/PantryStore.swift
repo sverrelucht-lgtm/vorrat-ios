@@ -15,9 +15,15 @@ struct PantryItem: Identifiable, Codable, Equatable {
     var quantity: Int
     var minimumQuantity: Int
     var autoAddToShoppingList: Bool
+    var restockFromShoppingList: Bool
+    var restockQuantity: Int
     var expiresAt: Date?
+    var packageAmount: Double
+    var packageUnit: String
+    var location: String
+    var updatedAt: Date
 
-    init(id: UUID = UUID(), name: String, barcode: String, category: String, quantity: Int, minimumQuantity: Int = 0, autoAddToShoppingList: Bool = false, expiresAt: Date? = nil) {
+    init(id: UUID = UUID(), name: String, barcode: String, category: String, quantity: Int, minimumQuantity: Int = 0, autoAddToShoppingList: Bool = false, restockFromShoppingList: Bool = false, restockQuantity: Int = 1, expiresAt: Date? = nil, packageAmount: Double = 0, packageUnit: String = "g", location: String = "Speisekammer", updatedAt: Date = Date()) {
         self.id = id
         self.name = name
         self.barcode = barcode
@@ -25,10 +31,16 @@ struct PantryItem: Identifiable, Codable, Equatable {
         self.quantity = quantity
         self.minimumQuantity = minimumQuantity
         self.autoAddToShoppingList = autoAddToShoppingList
+        self.restockFromShoppingList = restockFromShoppingList
+        self.restockQuantity = restockQuantity
         self.expiresAt = expiresAt
+        self.packageAmount = packageAmount
+        self.packageUnit = packageUnit
+        self.location = location
+        self.updatedAt = updatedAt
     }
 
-    enum CodingKeys: String, CodingKey { case id, name, barcode, category, quantity, qty, minimumQuantity, autoAddToShoppingList, expiresAt }
+    enum CodingKeys: String, CodingKey { case id, name, barcode, category, quantity, qty, minimumQuantity, autoAddToShoppingList, restockFromShoppingList, restockQuantity, expiresAt, packageAmount, packageUnit, location, updatedAt, addedAt }
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -39,8 +51,16 @@ struct PantryItem: Identifiable, Codable, Equatable {
         quantity = (try? values.decode(Int.self, forKey: .quantity)) ?? (try? values.decode(Int.self, forKey: .qty)) ?? 1
         minimumQuantity = (try? values.decode(Int.self, forKey: .minimumQuantity)) ?? 0
         autoAddToShoppingList = (try? values.decode(Bool.self, forKey: .autoAddToShoppingList)) ?? false
+        restockFromShoppingList = (try? values.decode(Bool.self, forKey: .restockFromShoppingList)) ?? false
+        restockQuantity = (try? values.decode(Int.self, forKey: .restockQuantity)) ?? 1
         if let seconds = try? values.decode(Double.self, forKey: .expiresAt) { expiresAt = Date(timeIntervalSince1970: seconds) }
         else { expiresAt = try? values.decode(Date.self, forKey: .expiresAt) }
+        packageAmount = (try? values.decode(Double.self, forKey: .packageAmount)) ?? 0
+        packageUnit = (try? values.decode(String.self, forKey: .packageUnit)) ?? "g"
+        location = (try? values.decode(String.self, forKey: .location)) ?? "Speisekammer"
+        if let seconds = try? values.decode(Double.self, forKey: .updatedAt) { updatedAt = Date(timeIntervalSince1970: seconds > 1e12 ? seconds / 1000 : seconds) }
+        else if let seconds = try? values.decode(Double.self, forKey: .addedAt) { updatedAt = Date(timeIntervalSince1970: seconds > 1e12 ? seconds / 1000 : seconds) }
+        else { updatedAt = .distantPast }
     }
 
     func encode(to encoder: Encoder) throws {
@@ -52,7 +72,13 @@ struct PantryItem: Identifiable, Codable, Equatable {
         try values.encode(quantity, forKey: .quantity)
         try values.encode(minimumQuantity, forKey: .minimumQuantity)
         try values.encode(autoAddToShoppingList, forKey: .autoAddToShoppingList)
+        try values.encode(restockFromShoppingList, forKey: .restockFromShoppingList)
+        try values.encode(restockQuantity, forKey: .restockQuantity)
         try values.encodeIfPresent(expiresAt, forKey: .expiresAt)
+        try values.encode(packageAmount, forKey: .packageAmount)
+        try values.encode(packageUnit, forKey: .packageUnit)
+        try values.encode(location, forKey: .location)
+        try values.encode(updatedAt, forKey: .updatedAt)
     }
 
     var symbol: String {
@@ -92,14 +118,20 @@ final class PantryStore: ObservableObject {
         items.first { !$0.barcode.isEmpty && $0.barcode == barcode }
     }
 
-    func add(name: String, barcode: String, category: String, quantity: Int, minimumQuantity: Int? = nil, autoAddToShoppingList: Bool? = nil, expiresAt: Date? = nil) {
+    func add(name: String, barcode: String, category: String, quantity: Int, minimumQuantity: Int? = nil, autoAddToShoppingList: Bool? = nil, restockFromShoppingList: Bool? = nil, restockQuantity: Int? = nil, expiresAt: Date? = nil, packageAmount: Double? = nil, packageUnit: String? = nil, location: String? = nil) {
         if let index = items.firstIndex(where: { !$0.barcode.isEmpty && $0.barcode == barcode }) {
-            items[index].quantity += quantity
+            items[index].quantity = min(99, items[index].quantity + quantity)
             if let minimumQuantity { items[index].minimumQuantity = minimumQuantity }
             if let autoAddToShoppingList { items[index].autoAddToShoppingList = autoAddToShoppingList }
+            if let restockFromShoppingList { items[index].restockFromShoppingList = restockFromShoppingList }
+            if let restockQuantity { items[index].restockQuantity = restockQuantity }
             items[index].expiresAt = expiresAt
+            if let packageAmount { items[index].packageAmount = packageAmount }
+            if let packageUnit { items[index].packageUnit = packageUnit }
+            if let location { items[index].location = location }
+            items[index].updatedAt = Date()
         } else {
-            items.insert(PantryItem(name: name, barcode: barcode, category: category, quantity: quantity, minimumQuantity: minimumQuantity ?? 0, autoAddToShoppingList: autoAddToShoppingList ?? false, expiresAt: expiresAt), at: 0)
+            items.insert(PantryItem(name: name, barcode: barcode, category: category, quantity: quantity, minimumQuantity: minimumQuantity ?? 0, autoAddToShoppingList: autoAddToShoppingList ?? false, restockFromShoppingList: restockFromShoppingList ?? false, restockQuantity: restockQuantity ?? 1, expiresAt: expiresAt, packageAmount: packageAmount ?? 0, packageUnit: packageUnit ?? "g", location: location ?? "Speisekammer"), at: 0)
         }
         persist()
     }
@@ -120,7 +152,8 @@ final class PantryStore: ObservableObject {
 
     func changeQuantity(for item: PantryItem, by amount: Int) {
         guard let index = items.firstIndex(where: { $0.id == item.id }) else { return }
-        items[index].quantity = max(1, items[index].quantity + amount)
+        items[index].quantity = max(1, min(99, items[index].quantity + amount))
+        items[index].updatedAt = Date()
         persist()
     }
 
@@ -135,6 +168,23 @@ final class PantryStore: ObservableObject {
 
     func remove(_ item: PantryItem) {
         items.removeAll { $0.id == item.id }
+        persist()
+    }
+
+    func update(_ item: PantryItem, name: String, category: String, quantity: Int, minimumQuantity: Int, autoAddToShoppingList: Bool, restockFromShoppingList: Bool, restockQuantity: Int, expiresAt: Date?, packageAmount: Double, packageUnit: String, location: String) {
+        guard let index = items.firstIndex(where: { $0.id == item.id }) else { return }
+        items[index].name = name
+        items[index].category = category
+        items[index].quantity = max(1, min(99, quantity))
+        items[index].minimumQuantity = minimumQuantity
+        items[index].autoAddToShoppingList = autoAddToShoppingList
+        items[index].restockFromShoppingList = restockFromShoppingList
+        items[index].restockQuantity = restockQuantity
+        items[index].expiresAt = expiresAt
+        items[index].packageAmount = packageAmount
+        items[index].packageUnit = packageUnit
+        items[index].location = location
+        items[index].updatedAt = Date()
         persist()
     }
 
