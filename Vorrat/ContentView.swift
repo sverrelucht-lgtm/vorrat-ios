@@ -366,7 +366,7 @@ private struct ProductEntrySheet: View {
                         }
                         .labelsHidden()
                     }
-                    Stepper("Menge: \(quantity)", value: $quantity, in: 1...99)
+                    Stepper("Menge: \(quantity)", value: $quantity, in: (tracksMinimum ? 0 : 1)...99)
                     Toggle("Mindestbestand überwachen", isOn: $tracksMinimum)
                     if tracksMinimum {
                         Stepper("Mindestbestand: \(minimumQuantity)", value: $minimumQuantity, in: 1...99)
@@ -407,6 +407,9 @@ private struct ProductEntrySheet: View {
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Fertig") { dismiss() } } }
             .overlay { if isLoading { ProgressView("Produkt wird gesucht …").padding(20).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12)) } }
             .task(id: barcode) { await lookup() }
+            .onChange(of: tracksMinimum) { _, enabled in
+                if !enabled { quantity = max(1, quantity); autoAddToShoppingList = false }
+            }
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
