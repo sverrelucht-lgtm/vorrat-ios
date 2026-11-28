@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 private enum PantryPalette {
     static let paper = Color(red: 0.96, green: 0.96, blue: 0.93)
@@ -16,6 +17,7 @@ struct ContentView: View {
     @State private var entryBarcode: BarcodeEntry?
     @State private var notice: String?
     @State private var showClearConfirmation = false
+    @State private var displayModePresented = false
 
     var body: some View {
         NavigationStack {
@@ -35,6 +37,7 @@ struct ContentView: View {
             .sheet(isPresented: $scannerPresented) { scannerSheet }
             .sheet(item: $entryBarcode) { entry in ProductEntrySheet(barcode: entry.code, alreadyInPantry: pantry.item(for: entry.code)) }
             .sheet(isPresented: $cloudSettingsPresented) { PantryCloudSettingsSheet(cloud: cloud) }
+            .fullScreenCover(isPresented: $displayModePresented) { PantryDisplayMode() }
             .alert("Speisekammer leeren?", isPresented: $showClearConfirmation) {
                 Button("Abbrechen", role: .cancel) { }
                 Button("Alles entfernen", role: .destructive) { pantry.clear() }
@@ -93,6 +96,11 @@ struct ContentView: View {
                     .font(.system(size: 12, weight: .semibold)).foregroundStyle(PantryPalette.green)
             }
             .padding(.top, -8)
+            Button { displayModePresented = true } label: {
+                Label("Speisekammer-Display öffnen", systemImage: "ipad.landscape")
+                    .font(.system(size: 12, weight: .semibold)).frame(maxWidth: .infinity).padding(.vertical, 12)
+            }
+            .buttonStyle(.bordered).tint(PantryPalette.green)
         }
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -185,6 +193,59 @@ struct ContentView: View {
     }
 }
 
+private struct PantryDisplayMode: View {
+    @EnvironmentObject private var pantry: PantryStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var entryBarcode: BarcodeEntry?
+    @State private var scannerID = UUID()
+    @State private var previousIdleTimerSetting = false
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            Color.black.ignoresSafeArea()
+            BarcodeScannerView(onScan: { code in
+                entryBarcode = BarcodeEntry(code: code)
+            }, onError: { _ in })
+            .id(scannerID)
+            .ignoresSafeArea()
+
+            VStack(spacing: 12) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("SPEISEKAMMER").font(.system(size: 11, weight: .bold)).tracking(2)
+                        Text("\(pantry.totalQuantity) Stück im Vorrat")
+                            .font(.system(size: 15, weight: .medium))
+                    }
+                    Spacer()
+                    Button { dismiss() } label: {
+                        Image(systemName: "xmark").font(.system(size: 14, weight: .bold))
+                            .frame(width: 42, height: 42).background(.white.opacity(0.2), in: Circle())
+                    }
+                    .accessibilityLabel("Display-Modus schließen")
+                }
+                RoundedRectangle(cornerRadius: 14).stroke(.white.opacity(0.9), lineWidth: 2)
+                    .frame(height: 100)
+                    .overlay { Rectangle().fill(PantryPalette.orange).frame(height: 2).padding(.horizontal, 8) }
+                Text("Barcode zum Hinzufügen oder Entnehmen scannen")
+                    .font(.system(size: 14, weight: .medium)).multilineTextAlignment(.center)
+            }
+            .foregroundStyle(.white)
+            .padding(22)
+            .background(.black.opacity(0.68))
+        }
+        .statusBarHidden()
+        .sheet(item: $entryBarcode, onDismiss: { scannerID = UUID() }) { entry in
+            ProductEntrySheet(barcode: entry.code, alreadyInPantry: pantry.item(for: entry.code), displayMode: true)
+                .environmentObject(pantry)
+        }
+        .onAppear {
+            previousIdleTimerSetting = UIApplication.shared.isIdleTimerDisabled
+            UIApplication.shared.isIdleTimerDisabled = true
+        }
+        .onDisappear { UIApplication.shared.isIdleTimerDisabled = previousIdleTimerSetting }
+    }
+}
+
 private struct PantryItemRow: View {
     @EnvironmentObject private var pantry: PantryStore
     let item: PantryItem
@@ -220,6 +281,7 @@ private struct ProductEntrySheet: View {
     @Environment(\.dismiss) private var dismiss
     let barcode: String
     let alreadyInPantry: PantryItem?
+    var displayMode = false
     private let categories = ["Sonstiges", "Obst & Gemüse", "Getreide & Pasta", "Konserven", "Milchprodukte", "Getränke", "Snacks", "Backen", "Gewürze"]
     @State private var name = ""
     @State private var category = "Sonstiges"
@@ -254,13 +316,26 @@ private struct ProductEntrySheet: View {
                 }
 
                 Section {
-                    Button { save() } label: {
-                        HStack { Spacer(); Text("Zur Speisekammer hinzufügen").fontWeight(.semibold); Spacer() }
+                    if displayMode, let alreadyInPantry {
+                        Button { save() } label: {
+                            Label("Hinzufügen (+\(quantity))", systemImage: "plus.circle.fill")
+                                .frame(maxWidth: .infinity).fontWeight(.semibold)
+                        }
+                        .disabled(isLoading)
+                        Button(role: .destructive) { pantry.takeOne(alreadyInPantry); dismiss() } label: {
+                            Label("Ein Stück entnehmen", systemImage: "minus.circle")
+                                .frame(maxWidth: .infinity).fontWeight(.semibold)
+                        }
+                        .disabled(isLoading)
+                    } else {
+                        Button { save() } label: {
+                            HStack { Spacer(); Text("Zur Speisekammer hinzufügen").fontWeight(.semibold); Spacer() }
+                        }
+                        .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
-                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
-            .navigationTitle("Produkt hinzufügen")
+            .navigationTitle(displayMode ? "Vorrat aktualisieren" : "Produkt hinzufügen")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Fertig") { dismiss() } } }
             .overlay { if isLoading { ProgressView("Produkt wird gesucht …").padding(20).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12)) } }
