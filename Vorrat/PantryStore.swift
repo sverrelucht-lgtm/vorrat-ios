@@ -7,6 +7,23 @@ struct ProductMapping: Codable, Equatable {
     var category: String
 }
 
+private extension Date {
+    /// Datumswerte werden als Unix-Sekunden (seit 1970) gespeichert und an den Server gesendet.
+    /// Frühere App-Versionen haben durch den Swift-Standard Sekunden seit 2001 geschrieben.
+    /// Solche Werte sind kleiner als 978307200 (= 1.1.2001 in Unix-Zeit) und werden hier
+    /// als Referenzdatum gelesen, damit bereits gespeicherte Daten korrekt bleiben.
+    init(storedSeconds seconds: Double) {
+        let unix = seconds > 1e12 ? seconds / 1000 : seconds
+        if unix <= 0 {
+            self = .distantPast
+        } else if unix < 978_307_200 {
+            self = Date(timeIntervalSinceReferenceDate: unix)
+        } else {
+            self = Date(timeIntervalSince1970: unix)
+        }
+    }
+}
+
 struct PantryItem: Identifiable, Codable, Equatable {
     var id: UUID = UUID()
     var name: String
@@ -53,13 +70,13 @@ struct PantryItem: Identifiable, Codable, Equatable {
         autoAddToShoppingList = (try? values.decode(Bool.self, forKey: .autoAddToShoppingList)) ?? false
         restockFromShoppingList = (try? values.decode(Bool.self, forKey: .restockFromShoppingList)) ?? false
         restockQuantity = (try? values.decode(Int.self, forKey: .restockQuantity)) ?? 1
-        if let seconds = try? values.decode(Double.self, forKey: .expiresAt) { expiresAt = Date(timeIntervalSince1970: seconds) }
-        else { expiresAt = try? values.decode(Date.self, forKey: .expiresAt) }
+        if let seconds = try? values.decode(Double.self, forKey: .expiresAt) { expiresAt = Date(storedSeconds: seconds) }
+        else { expiresAt = nil }
         packageAmount = (try? values.decode(Double.self, forKey: .packageAmount)) ?? 0
         packageUnit = (try? values.decode(String.self, forKey: .packageUnit)) ?? "g"
         location = (try? values.decode(String.self, forKey: .location)) ?? "Speisekammer"
-        if let seconds = try? values.decode(Double.self, forKey: .updatedAt) { updatedAt = Date(timeIntervalSince1970: seconds > 1e12 ? seconds / 1000 : seconds) }
-        else if let seconds = try? values.decode(Double.self, forKey: .addedAt) { updatedAt = Date(timeIntervalSince1970: seconds > 1e12 ? seconds / 1000 : seconds) }
+        if let seconds = try? values.decode(Double.self, forKey: .updatedAt) { updatedAt = Date(storedSeconds: seconds) }
+        else if let seconds = try? values.decode(Double.self, forKey: .addedAt) { updatedAt = Date(storedSeconds: seconds) }
         else { updatedAt = .distantPast }
     }
 
@@ -74,11 +91,11 @@ struct PantryItem: Identifiable, Codable, Equatable {
         try values.encode(autoAddToShoppingList, forKey: .autoAddToShoppingList)
         try values.encode(restockFromShoppingList, forKey: .restockFromShoppingList)
         try values.encode(restockQuantity, forKey: .restockQuantity)
-        try values.encodeIfPresent(expiresAt, forKey: .expiresAt)
+        try values.encodeIfPresent(expiresAt?.timeIntervalSince1970, forKey: .expiresAt)
         try values.encode(packageAmount, forKey: .packageAmount)
         try values.encode(packageUnit, forKey: .packageUnit)
         try values.encode(location, forKey: .location)
-        try values.encode(updatedAt, forKey: .updatedAt)
+        try values.encode(updatedAt.timeIntervalSince1970, forKey: .updatedAt)
     }
 
     var symbol: String {
