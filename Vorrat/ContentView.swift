@@ -199,13 +199,14 @@ private struct PantryDisplayMode: View {
     @State private var entryBarcode: BarcodeEntry?
     @State private var scannerID = UUID()
     @State private var previousIdleTimerSetting = false
+    @State private var scannerError: String?
 
     var body: some View {
         ZStack(alignment: .top) {
             Color.black.ignoresSafeArea()
             BarcodeScannerView(onScan: { code in
                 entryBarcode = BarcodeEntry(code: code)
-            }, onError: { _ in })
+            }, onError: { scannerError = $0 })
             .id(scannerID)
             .ignoresSafeArea()
 
@@ -228,6 +229,10 @@ private struct PantryDisplayMode: View {
                     .overlay { Rectangle().fill(PantryPalette.orange).frame(height: 2).padding(.horizontal, 8) }
                 Text("Barcode zum Hinzufügen oder Entnehmen scannen")
                     .font(.system(size: 14, weight: .medium)).multilineTextAlignment(.center)
+                Button { entryBarcode = BarcodeEntry(code: "") } label: {
+                    Label("Barcode manuell eingeben", systemImage: "keyboard")
+                        .font(.system(size: 13, weight: .semibold))
+                }
             }
             .foregroundStyle(.white)
             .padding(22)
@@ -238,6 +243,9 @@ private struct PantryDisplayMode: View {
             ProductEntrySheet(barcode: entry.code, alreadyInPantry: pantry.item(for: entry.code), displayMode: true)
                 .environmentObject(pantry)
         }
+        .alert("Kamera nicht verfügbar", isPresented: Binding(get: { scannerError != nil }, set: { if !$0 { scannerError = nil } })) {
+            Button("Schließen", role: .cancel) { scannerError = nil }
+        } message: { Text(scannerError ?? "") }
         .onAppear {
             previousIdleTimerSetting = UIApplication.shared.isIdleTimerDisabled
             UIApplication.shared.isIdleTimerDisabled = true
