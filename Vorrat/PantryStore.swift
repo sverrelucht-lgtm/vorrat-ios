@@ -152,14 +152,15 @@ final class PantryStore: ObservableObject {
 
     func changeQuantity(for item: PantryItem, by amount: Int) {
         guard let index = items.firstIndex(where: { $0.id == item.id }) else { return }
-        items[index].quantity = max(1, min(99, items[index].quantity + amount))
+        let floor = items[index].minimumQuantity > 0 ? 0 : 1
+        items[index].quantity = max(floor, min(99, items[index].quantity + amount))
         items[index].updatedAt = Date()
         persist()
     }
 
     func takeOne(_ item: PantryItem) {
         guard let current = items.first(where: { $0.id == item.id }) else { return }
-        if current.quantity <= 1 {
+        if current.quantity <= 1 && current.minimumQuantity == 0 {
             remove(current)
         } else {
             changeQuantity(for: current, by: -1)
@@ -175,7 +176,7 @@ final class PantryStore: ObservableObject {
         guard let index = items.firstIndex(where: { $0.id == item.id }) else { return }
         items[index].name = name
         items[index].category = category
-        items[index].quantity = max(1, min(99, quantity))
+        items[index].quantity = max(minimumQuantity > 0 ? 0 : 1, min(99, quantity))
         items[index].minimumQuantity = minimumQuantity
         items[index].autoAddToShoppingList = autoAddToShoppingList
         items[index].restockFromShoppingList = restockFromShoppingList
