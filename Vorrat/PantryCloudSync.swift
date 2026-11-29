@@ -35,19 +35,23 @@ final class PantryCloudSync: ObservableObject {
             } else if hasInitialized {
                 pantry.replace(with: [])
             }
-            let remoteMappings = try await fetchMappings()
             let catalogKey = initialCatalogKey(for: normalized)
-            if !remoteMappings.isEmpty {
-                pantry.replaceMappings(with: remoteMappings)
-            } else if !UserDefaults.standard.bool(forKey: catalogKey), !pantry.productMappings.isEmpty {
-                try await uploadMappings(pantry.productMappings)
-            } else if UserDefaults.standard.bool(forKey: catalogKey) {
-                pantry.replaceMappings(with: [:])
+            var catalogSupported = false
+            // nil bedeutet: Der Server kennt /api/catalog nicht. Dann bleiben die Zuordnungen lokal.
+            if let remoteMappings = try await fetchMappings() {
+                catalogSupported = true
+                if !remoteMappings.isEmpty {
+                    pantry.replaceMappings(with: remoteMappings)
+                } else if !UserDefaults.standard.bool(forKey: catalogKey), !pantry.productMappings.isEmpty {
+                    try await uploadMappings(pantry.productMappings)
+                } else if UserDefaults.standard.bool(forKey: catalogKey) {
+                    pantry.replaceMappings(with: [:])
+                }
             }
             try KeychainSecret.save(effectiveToken)
             UserDefaults.standard.set(normalized, forKey: "vorrat.cloud.url")
             UserDefaults.standard.set(true, forKey: initializedKey)
-            UserDefaults.standard.set(true, forKey: catalogKey)
+            if catalogSupported { UserDefaults.standard.set(true, forKey: catalogKey) }
             isConnected = true
             status = "Mit deinem Server synchronisiert"
             return true
@@ -75,20 +79,22 @@ final class PantryCloudSync: ObservableObject {
             } else {
                 pantry.replace(with: remote)
             }
-            let mappings = try await fetchMappings()
             let catalogKey = initialCatalogKey(for: serverURL)
-            let hasCatalogInitialized = UserDefaults.standard.bool(forKey: catalogKey)
-            if !hasCatalogInitialized && mappings.isEmpty && !pantry.productMappings.isEmpty {
-                syncing = false
-                try await uploadMappings(pantry.productMappings)
-                syncing = true
-            } else {
-                pantry.replaceMappings(with: mappings)
+            // nil bedeutet: Der Server kennt /api/catalog nicht. Dann bleiben die Zuordnungen lokal.
+            if let mappings = try await fetchMappings() {
+                let hasCatalogInitialized = UserDefaults.standard.bool(forKey: catalogKey)
+                if !hasCatalogInitialized && mappings.isEmpty && !pantry.productMappings.isEmpty {
+                    syncing = false
+                    try await uploadMappings(pantry.productMappings)
+                    syncing = true
+                } else {
+                    pantry.replaceMappings(with: mappings)
+                }
+                UserDefaults.standard.set(true, forKey: catalogKey)
             }
             isConnected = true
             status = "Mit deinem Server synchronisiert"
             UserDefaults.standard.set(true, forKey: initializedKey)
-            UserDefaults.standard.set(true, forKey: catalogKey)
         } catch {
             isConnected = false
             status = error.localizedDescription
@@ -129,6 +135,7 @@ final class PantryCloudSync: ObservableObject {
         var request = try makeRequest(path: "/api/catalog", method: "PUT")
         request.httpBody = try JSONEncoder().encode(CatalogPayload(products: mappings))
         let (_, response) = try await URLSession.shared.data(for: request)
+        if (response as? HTTPURLResponse)?.statusCode == 404 { return } // Server ohne Katalog
         try check(response)
         status = "Änderungen synchronisiert"
     }
@@ -149,9 +156,10 @@ final class PantryCloudSync: ObservableObject {
         return try JSONDecoder().decode(PantryResponse.self, from: data).items
     }
 
-    private func fetchMappings() async throws -> [String: ProductMapping] {
+    private func fetchMappings() async throws -> [String: ProductMapping]? {
         let request = try makeRequest(path: "/api/catalog", method: "GET")
         let (data, response) = try await URLSession.shared.data(for: request)
+        if (response as? HTTPURLResponse)?.statusCode == 404 { return nil } // Server ohne Katalog
         try check(response)
         return try JSONDecoder().decode(CatalogPayload.self, from: data).products
     }
