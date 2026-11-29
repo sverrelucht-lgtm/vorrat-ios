@@ -1,0 +1,4 @@
+version: 1
+bundleID: de.codex.vorrat
+infoPath: Vorrat/Info.plist
+iconPath: Resources/AppIcon.png
