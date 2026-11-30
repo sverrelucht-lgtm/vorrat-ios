@@ -31,7 +31,10 @@ struct ContentView: View {
                 .padding(.horizontal, 22)
                 .padding(.top, 16)
                 .padding(.bottom, 34)
+                .frame(maxWidth: 760)
+                .frame(maxWidth: .infinity)
             }
+            .scrollDismissesKeyboard(.interactively)
             .background(PantryPalette.paper.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
             .safeAreaInset(edge: .top, spacing: 0) { topBar }
@@ -43,7 +46,7 @@ struct ContentView: View {
             .alert("Speisekammer leeren?", isPresented: $showClearConfirmation) {
                 Button("Abbrechen", role: .cancel) { }
                 Button("Alles entfernen", role: .destructive) { pantry.clear() }
-            } message: { Text("Alle gespeicherten Produkte werden von diesem iPhone entfernt.") }
+            } message: { Text("Alle gespeicherten Produkte werden von diesem Gerät entfernt.") }
             .alert("Hinweis", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
                 Button("Barcode eintippen") { entryBarcode = BarcodeEntry(code: "") }
                 Button("Schließen", role: .cancel) { }
@@ -83,7 +86,8 @@ struct ContentView: View {
                     .frame(width: 32, height: 32).background(.white.opacity(0.72), in: Circle())
             }
             .accessibilityLabel("Cloud-Synchronisierung")
-            Label(cloud.isConnected ? "Synchronisiert" : "Nur auf diesem iPhone", systemImage: cloud.isConnected ? "checkmark.icloud.fill" : "lock.fill")
+            .keyboardShortcut(",", modifiers: .command)
+            Label(cloud.isConnected ? "Synchronisiert" : "Nur auf diesem Gerät", systemImage: cloud.isConnected ? "checkmark.icloud.fill" : "lock.fill")
                 .font(.system(size: 10, weight: .medium)).foregroundStyle(PantryPalette.muted)
         }
         .padding(.horizontal, 22).padding(.vertical, 12)
@@ -104,16 +108,19 @@ struct ContentView: View {
                     .font(.system(size: 13, weight: .semibold)).frame(maxWidth: .infinity).padding(.vertical, 15)
             }
             .buttonStyle(.borderedProminent).tint(PantryPalette.green).clipShape(RoundedRectangle(cornerRadius: 6))
+            .keyboardShortcut("s", modifiers: .command)
             Button { entryBarcode = BarcodeEntry(code: "") } label: {
                 HStack { Text("Code eingeben"); Image(systemName: "arrow.right"); Spacer() }
                     .font(.system(size: 12, weight: .semibold)).foregroundStyle(PantryPalette.green)
             }
+            .keyboardShortcut("n", modifiers: .command)
             .padding(.top, -8)
             Button { displayModePresented = true } label: {
                 Label("Speisekammer-Display öffnen", systemImage: "ipad.landscape")
                     .font(.system(size: 12, weight: .semibold)).frame(maxWidth: .infinity).padding(.vertical, 12)
             }
             .buttonStyle(.bordered).tint(PantryPalette.green)
+            .keyboardShortcut("d", modifiers: .command)
         }
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -150,6 +157,7 @@ struct ContentView: View {
                 Button("Speisekammer leeren", role: .destructive) { showClearConfirmation = true }
                     .font(.system(size: 11, weight: .medium)).padding(.top, 3)
             }
+            BackupButtons()
             HStack(spacing: 7) {
                 Circle().fill(Color(red: 0.48, green: 0.64, blue: 0.42)).frame(width: 6, height: 6)
                 Text("Alles an einem Ort.").font(.system(size: 10)).foregroundStyle(PantryPalette.muted)
@@ -164,7 +172,7 @@ struct ContentView: View {
             Image(systemName: "lock.shield").foregroundStyle(PantryPalette.green)
             Text(cloud.isConnected
                  ? "Deine Vorratsliste wird über HTTPS mit deinem Server synchronisiert. Für Produktnamen wird der Barcode an Open Food Facts übermittelt."
-                 : "Deine Vorratsliste bleibt auf diesem iPhone. Für Produktnamen wird der Barcode an Open Food Facts übermittelt.")
+                 : "Deine Vorratsliste bleibt auf diesem Gerät. Für Produktnamen wird der Barcode an Open Food Facts übermittelt.")
                 .font(.system(size: 10)).lineSpacing(3).foregroundStyle(PantryPalette.muted)
         }
     }
@@ -188,7 +196,7 @@ struct ContentView: View {
             }
             .ignoresSafeArea()
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) { Button("Schließen") { scannerPresented = false }.tint(.white) }
+                ToolbarItem(placement: .topBarLeading) { Button("Schließen") { scannerPresented = false }.tint(.white).keyboardShortcut(.cancelAction) }
                 ToolbarItem(placement: .principal) { Text("Barcode scannen").font(.system(size: 16, weight: .semibold)).foregroundStyle(.white) }
             }
             .toolbarBackground(.black.opacity(0.7), for: .navigationBar)
@@ -235,6 +243,7 @@ private struct PantryDisplayMode: View {
                         Image(systemName: "xmark").font(.system(size: 14, weight: .bold))
                             .frame(width: 42, height: 42).background(.white.opacity(0.2), in: Circle())
                     }
+                    .keyboardShortcut(.cancelAction)
                     .accessibilityLabel("Display-Modus schließen")
                 }
                 RoundedRectangle(cornerRadius: 14).stroke(.white.opacity(0.9), lineWidth: 2)
@@ -272,27 +281,32 @@ private struct PantryItemRow: View {
     let item: PantryItem
     var onEdit: () -> Void
 
+    private var detailLine: String {
+        var parts: [String] = [item.location, item.category]
+        if !item.barcode.isEmpty {
+            parts.append(item.barcode)
+        }
+        if item.minimumQuantity > 0 {
+            parts.append("Minimum \(item.minimumQuantity)")
+        }
+        if item.packageAmount > 0 {
+            let amount: String = item.packageAmount.formatted()
+            parts.append("\(amount) \(item.packageUnit)/Packung")
+        }
+        if let expires = item.expiresAt {
+            let date: String = expires.formatted(date: .numeric, time: .omitted)
+            parts.append("MHD " + date)
+        }
+        return parts.joined(separator: " · ")
+    }
+
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: item.symbol).font(.system(size: 16)).foregroundStyle(PantryPalette.green)
                 .frame(width: 40, height: 40).background(PantryPalette.paper, in: RoundedRectangle(cornerRadius: 7))
             VStack(alignment: .leading, spacing: 4) {
                 Text(item.name).font(.system(size: 12, weight: .semibold)).lineLimit(1).foregroundStyle(PantryPalette.ink)
-                let detailText: String = {
-                    var parts = [item.location, item.category]
-                    if !item.barcode.isEmpty { parts.append(item.barcode) }
-                    if item.minimumQuantity > 0 {
-                        parts.append("Minimum \\(item.minimumQuantity)")
-                    }
-                    if item.packageAmount > 0 {
-                        parts.append("\\(item.packageAmount.formatted()) \\(item.packageUnit)/Packung")
-                    }
-                    if let expiry = item.expiresAt {
-                        parts.append("MHD " + expiry.formatted(date: .numeric, time: .omitted))
-                    }
-                    return parts.joined(separator: " · ")
-                }()
-                Text(detailText)
+                Text(detailLine)
                     .font(.system(size: 9)).lineLimit(1).foregroundStyle(PantryPalette.muted)
                 Text("Geändert: " + item.updatedAt.formatted(date: .numeric, time: .shortened))
                     .font(.system(size: 8)).foregroundStyle(PantryPalette.muted.opacity(0.8))
@@ -340,8 +354,41 @@ private struct ProductEntrySheet: View {
     @State private var packageAmount = 0.0
     @State private var packageUnit = "g"
     @State private var location = "Speisekammer"
+    private enum Field: Hashable { case barcode, name, amount, quantity }
+    @FocusState private var focusedField: Field?
+    @State private var typedBarcode = ""
     private let units = ["g", "kg", "ml", "l", "Stück"]
     private let locations = ["Speisekammer", "Kühlschrank", "Gefrierfach", "Sonstiges"]
+
+    private var activeBarcode: String {
+        barcode.isEmpty ? typedBarcode.trimmingCharacters(in: .whitespacesAndNewlines) : barcode
+    }
+
+    private var barcodeField: some View {
+        TextField("Barcode eintippen (optional)", text: $typedBarcode)
+            .keyboardType(.numberPad)
+            .focused($focusedField, equals: .barcode)
+            .submitLabel(.search)
+            .onSubmit {
+                Task { await lookup() }
+                focusedField = .name
+            }
+    }
+
+    private var quantityRow: some View {
+        let lowest = tracksMinimum ? 0 : 1
+        return HStack {
+            Stepper("Menge", value: $quantity, in: lowest...99)
+            TextField("Menge", value: $quantity, format: .number)
+                .keyboardType(.numberPad)
+                .multilineTextAlignment(.trailing)
+                .frame(width: 60)
+                .focused($focusedField, equals: .quantity)
+                .onChange(of: quantity) { _, value in
+                    quantity = min(max(value, lowest), 99)
+                }
+        }
+    }
 
     var body: some View {
         NavigationStack {
@@ -350,6 +397,8 @@ private struct ProductEntrySheet: View {
                     if !barcode.isEmpty {
                         LabeledContent("Barcode", value: barcode)
                             .font(.system(size: 13, design: .monospaced))
+                    } else {
+                        barcodeField
                     }
                     if let alreadyInPantry {
                         Label("Das hast du schon in deiner Speisekammer (\(alreadyInPantry.quantity) Stück).", systemImage: "checkmark.circle.fill")
@@ -362,6 +411,9 @@ private struct ProductEntrySheet: View {
                 Section("Dein Vorrat") {
                     TextField("Produktname", text: $name)
                         .textInputAutocapitalization(.sentences)
+                        .focused($focusedField, equals: .name)
+                        .submitLabel(.done)
+                        .onSubmit { focusedField = nil }
                     Picker("Kategorie", selection: $category) {
                         ForEach(categories, id: \.self) { Text($0).tag($0) }
                     }
@@ -371,12 +423,13 @@ private struct ProductEntrySheet: View {
                     HStack {
                         TextField("Inhalt pro Packung", value: $packageAmount, format: .number)
                             .keyboardType(.decimalPad)
+                            .focused($focusedField, equals: .amount)
                         Picker("Einheit", selection: $packageUnit) {
                             ForEach(units, id: \.self) { Text($0).tag($0) }
                         }
                         .labelsHidden()
                     }
-                    Stepper("Menge: \(quantity)", value: $quantity, in: (tracksMinimum ? 0 : 1)...99)
+                    quantityRow
                     Toggle("Mindestbestand überwachen", isOn: $tracksMinimum)
                     if tracksMinimum {
                         Stepper("Mindestbestand: \(minimumQuantity)", value: $minimumQuantity, in: 1...99)
@@ -398,6 +451,7 @@ private struct ProductEntrySheet: View {
                             Label("Hinzufügen (+\(quantity))", systemImage: "plus.circle.fill")
                                 .frame(maxWidth: .infinity).fontWeight(.semibold)
                         }
+                        .keyboardShortcut(.return, modifiers: .command)
                         .disabled(isLoading)
                         Button(role: .destructive) { pantry.takeOne(alreadyInPantry); dismiss() } label: {
                             Label("Ein Stück entnehmen", systemImage: "minus.circle")
@@ -408,15 +462,28 @@ private struct ProductEntrySheet: View {
                         Button { save() } label: {
                             HStack { Spacer(); Text(editingItem == nil ? "Zur Speisekammer hinzufügen" : "Änderungen speichern").fontWeight(.semibold); Spacer() }
                         }
+                        .keyboardShortcut(.return, modifiers: .command)
                         .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle(editingItem != nil ? "Produkt bearbeiten" : (displayMode ? "Vorrat aktualisieren" : "Produkt hinzufügen"))
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Fertig") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) { Button("Fertig") { dismiss() }.keyboardShortcut(.cancelAction) }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Fertig") { focusedField = nil }
+                }
+            }
             .overlay { if isLoading { ProgressView("Produkt wird gesucht …").padding(20).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12)) } }
             .task(id: barcode) { await lookup() }
+            .onAppear {
+                if barcode.isEmpty && editingItem == nil {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { focusedField = .barcode }
+                }
+            }
             .onChange(of: tracksMinimum) { _, enabled in
                 if !enabled { quantity = max(1, quantity); autoAddToShoppingList = false }
             }
@@ -426,7 +493,7 @@ private struct ProductEntrySheet: View {
     }
 
     private func lookup() async {
-        if let existing = editingItem ?? pantry.item(for: barcode) {
+        if let existing = editingItem ?? pantry.item(for: activeBarcode) {
             name = existing.name
             quantity = existing.quantity
             category = existing.category
@@ -440,17 +507,17 @@ private struct ProductEntrySheet: View {
             restockQuantity = existing.restockQuantity
             if let date = existing.expiresAt { hasExpiryDate = true; expiresAt = date }
         }
-        if let mapping = pantry.mapping(for: barcode) {
+        if let mapping = pantry.mapping(for: activeBarcode) {
             name = mapping.name
             category = mapping.category
             message = "Deine gespeicherte Barcode-Zuordnung wurde verwendet."
             return
         }
-        guard !barcode.isEmpty else { message = editingItem == nil ? "Trage den Namen ein, um das Produkt zu speichern." : "Bearbeite die Angaben zu diesem Produkt."; return }
+        guard !activeBarcode.isEmpty else { message = editingItem == nil ? "Trage den Namen ein, um das Produkt zu speichern." : "Bearbeite die Angaben zu diesem Produkt."; return }
         isLoading = true
         defer { isLoading = false }
         do {
-            let product = try await ProductLookup.fetch(barcode: barcode)
+            let product = try await ProductLookup.fetch(barcode: activeBarcode)
             if !product.name.isEmpty { name = product.name }
             brand = product.brand
             category = product.category
@@ -466,9 +533,9 @@ private struct ProductEntrySheet: View {
         if let editingItem {
             pantry.update(editingItem, name: trimmed, category: category, quantity: quantity, minimumQuantity: tracksMinimum ? minimumQuantity : 0, autoAddToShoppingList: tracksMinimum && autoAddToShoppingList, restockFromShoppingList: restockFromShoppingList, restockQuantity: restockQuantity, expiresAt: hasExpiryDate ? expiresAt : nil, packageAmount: packageAmount, packageUnit: packageUnit, location: location)
         } else {
-            pantry.add(name: trimmed, barcode: barcode, category: category, quantity: quantity, minimumQuantity: tracksMinimum ? minimumQuantity : 0, autoAddToShoppingList: tracksMinimum && autoAddToShoppingList, restockFromShoppingList: restockFromShoppingList, restockQuantity: restockQuantity, expiresAt: hasExpiryDate ? expiresAt : nil, packageAmount: packageAmount, packageUnit: packageUnit, location: location)
+            pantry.add(name: trimmed, barcode: activeBarcode, category: category, quantity: quantity, minimumQuantity: tracksMinimum ? minimumQuantity : 0, autoAddToShoppingList: tracksMinimum && autoAddToShoppingList, restockFromShoppingList: restockFromShoppingList, restockQuantity: restockQuantity, expiresAt: hasExpiryDate ? expiresAt : nil, packageAmount: packageAmount, packageUnit: packageUnit, location: location)
         }
-        pantry.rememberMapping(barcode: barcode, name: trimmed, category: category)
+        pantry.rememberMapping(barcode: activeBarcode, name: trimmed, category: category)
         dismiss()
     }
 }
@@ -480,6 +547,8 @@ private struct PantryCloudSettingsSheet: View {
     @State private var serverURL = ""
     @State private var accessToken = ""
     @State private var isWorking = false
+    private enum Field: Hashable { case server, token }
+    @FocusState private var focusedField: Field?
 
     var body: some View {
         NavigationStack {
@@ -487,10 +556,16 @@ private struct PantryCloudSettingsSheet: View {
                 Section {
                     TextField("https://dein-server.ts.net", text: $serverURL)
                         .textInputAutocapitalization(.never).keyboardType(.URL).autocorrectionDisabled()
+                        .focused($focusedField, equals: .server)
+                        .submitLabel(.next)
+                        .onSubmit { focusedField = .token }
                     SecureField(cloud.isConfigured ? "Gespeicherter Schlüssel · leer lassen" : "Zugriffsschlüssel", text: $accessToken)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .focused($focusedField, equals: .token)
+                        .submitLabel(.done)
+                        .onSubmit { focusedField = nil }
                 } header: { Text("Dein Server") } footer: {
-                    Text("Deine Speisekammer wird über HTTPS synchronisiert. Der Zugriffsschlüssel wird sicher im iPhone-Schlüsselbund gespeichert.")
+                    Text("Deine Speisekammer wird über HTTPS synchronisiert. Der Zugriffsschlüssel wird sicher im Schlüsselbund gespeichert.")
                 }
 
                 Section {
@@ -511,9 +586,16 @@ private struct PantryCloudSettingsSheet: View {
                     }
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Cloud-Synchronisierung")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Fertig") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) { Button("Fertig") { dismiss() }.keyboardShortcut(.cancelAction) }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Fertig") { focusedField = nil }
+                }
+            }
             .onAppear { serverURL = cloud.serverURL }
         }
         .presentationDetents([.medium, .large])

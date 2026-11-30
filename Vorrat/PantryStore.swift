@@ -113,6 +113,27 @@ struct PantryItem: Identifiable, Codable, Equatable {
     }
 }
 
+/// Speichert Daten zusätzlich als Datei im Documents-Ordner der App.
+/// Das ist robuster als UserDefaults, wenn die App z. B. aus Swift Playgrounds heraus beendet wird.
+private enum DiskStorage {
+    static func url(_ name: String) -> URL? {
+        guard let base = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return nil }
+        let folder = base.appendingPathComponent("Vorrat", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder.appendingPathComponent(name)
+    }
+
+    static func read(_ name: String) -> Data? {
+        guard let url = url(name) else { return nil }
+        return try? Data(contentsOf: url)
+    }
+
+    static func write(_ data: Data, to name: String) {
+        guard let url = url(name) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+}
+
 @MainActor
 final class PantryStore: ObservableObject {
     @Published private(set) var items: [PantryItem] = []
@@ -120,13 +141,36 @@ final class PantryStore: ObservableObject {
     private let storageKey = "vorrat.pantry.v1"
     private let mappingsStorageKey = "vorrat.product-mappings.v1"
 
+    private let itemsFile = "pantry.json"
+    private let mappingsFile = "mappings.json"
+
     init() {
-        if let data = UserDefaults.standard.data(forKey: storageKey),
-           let saved = try? JSONDecoder().decode([PantryItem].self, from: data) { items = saved }
-        if let mappingData = UserDefaults.standard.data(forKey: mappingsStorageKey),
-           let mappings = try? JSONDecoder().decode([String: ProductMapping].self, from: mappingData) {
+        let itemData = DiskStorage.read(itemsFile) ?? UserDefaults.standard.data(forKey: storageKey)
+        if let itemData, let saved = try? JSONDecoder().decode([PantryItem].self, from: itemData) { items = saved }
+        let mappingData = DiskStorage.read(mappingsFile) ?? UserDefaults.standard.data(forKey: mappingsStorageKey)
+        if let mappingData, let mappings = try? JSONDecoder().decode([String: ProductMapping].self, from: mappingData) {
             productMappings = mappings
         }
+    }
+
+    private func saveMappings() {
+        guard let data = try? JSONEncoder().encode(productMappings) else { return }
+        DiskStorage.write(data, to: mappingsFile)
+        UserDefaults.standard.set(data, forKey: mappingsStorageKey)
+    }
+
+    func backupData() -> Data? {
+        try? JSONEncoder().encode(PantryBackup(items: items, mappings: productMappings))
+    }
+
+    @discardableResult
+    func restoreBackup(_ data: Data) -> Bool {
+        guard let backup = try? JSONDecoder().decode(PantryBackup.self, from: data) else { return false }
+        items = backup.items
+        productMappings = backup.mappings
+        persist()
+        saveMappings()
+        return true
     }
 
     var totalQuantity: Int { items.reduce(0) { $0 + $1.quantity } }
@@ -158,13 +202,13 @@ final class PantryStore: ObservableObject {
     func rememberMapping(barcode: String, name: String, category: String) {
         guard (8...14).contains(barcode.count), barcode.allSatisfy(\.isNumber) else { return }
         productMappings[barcode] = ProductMapping(name: name, category: category)
-        if let data = try? JSONEncoder().encode(productMappings) { UserDefaults.standard.set(data, forKey: mappingsStorageKey) }
+        saveMappings()
     }
 
     func replaceMappings(with mappings: [String: ProductMapping]) {
         guard productMappings != mappings else { return }
         productMappings = mappings
-        if let data = try? JSONEncoder().encode(productMappings) { UserDefaults.standard.set(data, forKey: mappingsStorageKey) }
+        saveMappings()
     }
 
     func changeQuantity(for item: PantryItem, by amount: Int) {
@@ -219,6 +263,7 @@ final class PantryStore: ObservableObject {
 
     private func persist() {
         guard let data = try? JSONEncoder().encode(items) else { return }
+        DiskStorage.write(data, to: itemsFile)
         UserDefaults.standard.set(data, forKey: storageKey)
         scheduleExpiryNotifications()
     }
