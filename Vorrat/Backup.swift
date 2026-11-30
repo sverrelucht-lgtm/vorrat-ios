@@ -31,6 +31,7 @@ struct BackupButtons: View {
     @State private var isExporting = false
     @State private var isImporting = false
     @State private var message: String?
+    @State private var pendingBackup: Data?
 
     var body: some View {
         HStack(spacing: 10) {
@@ -59,14 +60,29 @@ struct BackupButtons: View {
             guard case .success(let url) = result else { return }
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            if let data = try? Data(contentsOf: url), pantry.restoreBackup(data) {
-                message = "Sicherung geladen. Die Speisekammer wurde ersetzt."
+            if let data = try? Data(contentsOf: url),
+               (try? JSONDecoder().decode(PantryBackup.self, from: data)) != nil {
+                pendingBackup = data
             } else {
                 message = "Die Datei konnte nicht gelesen werden."
             }
+        }
+        .confirmationDialog("Sicherung wiederherstellen?", isPresented: Binding(get: { pendingBackup != nil }, set: { if !$0 { pendingBackup = nil } })) {
+            Button("Wiederherstellen", role: .destructive) {
+                if let data = pendingBackup, pantry.restoreBackup(data) {
+                    message = "Sicherung geladen. Die Speisekammer wurde ersetzt."
+                } else {
+                    message = "Die Datei konnte nicht gelesen werden."
+                }
+                pendingBackup = nil
+            }
+            Button("Abbrechen", role: .cancel) { pendingBackup = nil }
+        } message: {
+            Text("Der aktuelle Vorrat und die Produktzuordnungen werden durch die Sicherungsdatei ersetzt.")
         }
         .alert("Sicherung", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
             Button("OK", role: .cancel) { }
         } message: { Text(message ?? "") }
     }
 }
+
