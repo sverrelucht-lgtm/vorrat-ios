@@ -32,6 +32,38 @@ final class ScannerController: UIViewController, AVCaptureMetadataOutputObjectsD
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         previewLayer?.frame = view.bounds
+        updatePreviewRotation()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        updatePreviewRotation()
+    }
+
+    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        coordinator.animate(alongsideTransition: { [weak self] _ in
+            self?.previewLayer?.frame = CGRect(origin: .zero, size: size)
+            self?.updatePreviewRotation()
+        }, completion: { [weak self] _ in
+            self?.updatePreviewRotation()
+        })
+    }
+
+    /// Dreht das Kamerabild passend zur aktuellen Ausrichtung des Fensters.
+    private func updatePreviewRotation() {
+        guard let connection = previewLayer?.connection else { return }
+        let orientation = view.window?.windowScene?.interfaceOrientation ?? .portrait
+        let angle: CGFloat
+        switch orientation {
+        case .landscapeRight: angle = 0
+        case .landscapeLeft: angle = 180
+        case .portraitUpsideDown: angle = 270
+        default: angle = 90
+        }
+        if connection.isVideoRotationAngleSupported(angle) {
+            connection.videoRotationAngle = angle
+        }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -48,7 +80,7 @@ final class ScannerController: UIViewController, AVCaptureMetadataOutputObjectsD
                 if allowed { self.startConfiguration() }
                 else { self.reportError("Kamerazugriff ist ausgeschaltet. Du kannst den Barcode auch eintippen.") }
             }
-        default: reportError("Erlaube den Kamerazugriff in den iPhone-Einstellungen, oder tippe den Barcode ein.")
+        default: reportError("Erlaube den Kamerazugriff in den Einstellungen, oder tippe den Barcode ein.")
         }
     }
 
@@ -76,6 +108,7 @@ final class ScannerController: UIViewController, AVCaptureMetadataOutputObjectsD
                 layer.frame = self.view.bounds
                 self.view.layer.insertSublayer(layer, at: 0)
                 self.previewLayer = layer
+                self.updatePreviewRotation()
             }
             self.session.startRunning()
         }

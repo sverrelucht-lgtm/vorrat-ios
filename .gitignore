@@ -2,3 +2,8 @@
 DerivedData/
 *.xcuserstate
 xcuserdata/
+.build/
+build/
+xtool/.build/
+xtool/xtool/
+*.ipa
